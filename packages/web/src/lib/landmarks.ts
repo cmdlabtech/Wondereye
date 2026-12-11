@@ -74,6 +74,9 @@ export function pickFeatured(list: Landmark[], n = 4): Landmark[] {
   return chosen;
 }
 
+/** Room for an uncached /api/map aggregate; the snapshot already covers the first paint. */
+const LIVE_FETCH_TIMEOUT_MS = 6000;
+
 function onLiveOrigin(): boolean {
   if (typeof location === "undefined") return false;
   return /(?:^|\.)wondereye\.app$/i.test(location.hostname);
@@ -99,7 +102,7 @@ async function loadLandmarksOnce(onUpdate?: (list: Landmark[]) => void): Promise
 
   if (onLiveOrigin()) {
     try {
-      const live = await fetch("https://api.wondereye.app/api/map", { signal: AbortSignal.timeout(2000) });
+      const live = await fetch("https://api.wondereye.app/api/map", { signal: AbortSignal.timeout(LIVE_FETCH_TIMEOUT_MS) });
       if (live.ok) {
         const data = (await live.json()) as { landmarks?: Landmark[] };
         if (Array.isArray(data.landmarks) && data.landmarks.length) {
