@@ -14,6 +14,9 @@ const CACHE_TTL = 7776000; // 90 days
 const DETAIL_CACHE_TTL = 7776000; // 90 days
 const PLACE_TTL = 7776000; // 90 days — short-term accumulator
 const MAP_CACHE_TTL = 3600; // 1 hour — aggregated /api/map response; expires naturally (writes no longer bust it)
+// Every value under this key was deduped before it was written, so a hit is served as stored.
+// Bump the suffix if the stored shape or dedupe rules change; older entries then expire unread.
+const MAP_CACHE_KEY = 'map-cache:v2';
 function optionalCoord(value: unknown, min: number, max: number): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) return undefined;
   return value;
@@ -439,15 +442,10 @@ function dedupeLandmarkResponse(response: LandmarkResponse): LandmarkResponse {
   return { ...response, landmarks: dedupePlaces(response.landmarks) };
 }
 
-function dedupeMapResponse(cached: unknown): { landmarks: MapPlace[] } | unknown {
-  if (!cached || typeof cached !== 'object' || !Array.isArray((cached as { landmarks?: unknown }).landmarks)) return cached;
-  return { landmarks: dedupePlaces((cached as { landmarks: MapPlace[] }).landmarks) };
-}
-
 app.get('/api/map', async (c) => {
   c.header('Cache-Control', MAP_RESPONSE_CACHE_CONTROL);
-  const cached = await c.env.LANDMARKS_CACHE.get('map-cache', 'json');
-  if (cached) return c.json(dedupeMapResponse(cached));
+  const cached = await c.env.LANDMARKS_CACHE.get(MAP_CACHE_KEY, 'json');
+  if (cached) return c.json(cached);
 
   // Paginate through all mapplace: keys (KV list returns max 1000 per call).
   // The landmark record rides in each key's list metadata, so aggregation
@@ -499,7 +497,7 @@ app.get('/api/map', async (c) => {
 
   const response = { landmarks: dedupePlaces(landmarks) };
   c.executionCtx.waitUntil(
-    c.env.LANDMARKS_CACHE.put('map-cache', JSON.stringify(response), { expirationTtl: MAP_CACHE_TTL })
+    c.env.LANDMARKS_CACHE.put(MAP_CACHE_KEY, JSON.stringify(response), { expirationTtl: MAP_CACHE_TTL })
   );
   return c.json(response);
 });

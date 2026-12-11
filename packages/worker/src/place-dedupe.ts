@@ -228,29 +228,113 @@ export function mergePlaceRecords<T extends PlaceIdentity>(current: T, incoming:
   return keep;
 }
 
-/** Collapse records of one landmark. Order follows the first record of each group. */
+const EARTH_RADIUS_METERS = 6_371_000;
+/** Wider than the longest name rule (SAME_NAME_METERS), so a match is never more than one cell away on any axis. */
+const GRID_CELL_METERS = 1_100;
+
+/**
+ * Cell of a point on the sphere, in 3-D. A chord is never longer than the arc
+ * between two points, so places within SAME_NAME_METERS of each other land in
+ * the same or an adjacent cell on every axis. Longitude wrap and the poles need
+ * no special case.
+ */
+function gridCell(lat: number, lng: number): [number, number, number] {
+  const phi = (lat * Math.PI) / 180;
+  const lambda = (lng * Math.PI) / 180;
+  const scale = EARTH_RADIUS_METERS / GRID_CELL_METERS;
+  return [
+    Math.floor(scale * Math.cos(phi) * Math.cos(lambda)),
+    Math.floor(scale * Math.cos(phi) * Math.sin(lambda)),
+    Math.floor(scale * Math.sin(phi)),
+  ];
+}
+
+function addIndex(index: Map<string, number[]>, key: string, cluster: number): void {
+  const bucket = index.get(key);
+  if (bucket) bucket.push(cluster);
+  else index.set(key, [cluster]);
+}
+
+/**
+ * Collapse records of one landmark. Order follows the first record of each group.
+ *
+ * Each record joins the earliest cluster whose anchor isSamePlace() accepts, as
+ * a scan of every cluster would find it. The indexes below only narrow which
+ * clusters isSamePlace() has to look at: a shared Wikidata id, a Wikipedia link
+ * between the two names, or a point within SAME_NAME_METERS. Those are the only
+ * ways isSamePlace() can return true.
+ */
 export function dedupePlaces<T extends PlaceIdentity>(places: readonly T[]): T[] {
   const clusters: { survivor: T; anchor: PlaceIdentity }[] = [];
+  const byQid = new Map<string, number[]>();
+  const byWikiTitle = new Map<string, number[]>();
+  const byNameKey = new Map<string, number[]>();
+  const byCell = new Map<string, number[]>();
+
+  const indexWikidata = (anchor: PlaceIdentity, cluster: number) => {
+    const qid = normalizeQid(anchor.wikidata);
+    if (qid) addIndex(byQid, qid, cluster);
+  };
+  const indexWikipedia = (anchor: PlaceIdentity, cluster: number) => {
+    const title = wikiTitle(anchor.wikipedia);
+    if (title) addIndex(byWikiTitle, wikiLinkKey(title), cluster);
+  };
+
   for (const place of places) {
-    const cluster = clusters.find((group) => isSamePlace(group.anchor, place));
-    if (!cluster) {
-      clusters.push({
-        survivor: { ...place },
-        anchor: {
-          name: place.name,
-          lat: place.lat,
-          lng: place.lng,
-          wikidata: place.wikidata,
-          wikipedia: place.wikipedia,
-        },
-      });
+    const candidates = new Set<number>();
+    const collect = (bucket: number[] | undefined) => {
+      if (bucket) for (const cluster of bucket) candidates.add(cluster);
+    };
+    const qid = normalizeQid(place.wikidata);
+    if (qid) collect(byQid.get(qid));
+    collect(byWikiTitle.get(wikiLinkKey(place.name)));
+    const ownTitle = wikiTitle(place.wikipedia);
+    if (ownTitle) collect(byNameKey.get(wikiLinkKey(ownTitle)));
+    let cell: [number, number, number] | undefined;
+    if (finitePoint(place)) {
+      cell = gridCell(place.lat, place.lng);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dz = -1; dz <= 1; dz++) {
+            collect(byCell.get(`${cell[0] + dx},${cell[1] + dy},${cell[2] + dz}`));
+          }
+        }
+      }
+    }
+
+    let match = -1;
+    for (const index of candidates) {
+      if (match !== -1 && index > match) continue;
+      if (isSamePlace(clusters[index].anchor, place)) match = index;
+    }
+
+    if (match === -1) {
+      const index = clusters.length;
+      const anchor: PlaceIdentity = {
+        name: place.name,
+        lat: place.lat,
+        lng: place.lng,
+        wikidata: place.wikidata,
+        wikipedia: place.wikipedia,
+      };
+      clusters.push({ survivor: { ...place }, anchor });
+      indexWikidata(anchor, index);
+      indexWikipedia(anchor, index);
+      addIndex(byNameKey, wikiLinkKey(anchor.name), index);
+      if (cell) addIndex(byCell, cell.join(','), index);
       continue;
     }
+
+    const cluster = clusters[match];
     cluster.survivor = mergePlaceRecords(cluster.survivor, place);
     if (!normalizeQid(cluster.anchor.wikidata) && normalizeQid(cluster.survivor.wikidata)) {
       cluster.anchor.wikidata = cluster.survivor.wikidata;
+      indexWikidata(cluster.anchor, match);
     }
-    if (!cluster.anchor.wikipedia && cluster.survivor.wikipedia) cluster.anchor.wikipedia = cluster.survivor.wikipedia;
+    if (!cluster.anchor.wikipedia && cluster.survivor.wikipedia) {
+      cluster.anchor.wikipedia = cluster.survivor.wikipedia;
+      indexWikipedia(cluster.anchor, match);
+    }
   }
   return clusters.map((group) => group.survivor);
 }

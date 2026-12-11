@@ -36,7 +36,7 @@ describe('GET /api/map caching', () => {
 
   it('sets the same cache header when serving the KV map-cache', async () => {
     const kv = new FakeKV();
-    kv.store.set('map-cache', JSON.stringify({ landmarks: [] }));
+    kv.store.set('map-cache:v2', JSON.stringify({ landmarks: [] }));
     const res = await get(kv);
     expect(res.headers.get('cache-control')).toBe('public, s-maxage=300, max-age=60');
   });
