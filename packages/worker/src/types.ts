@@ -70,4 +70,7 @@ export type Bindings = {
   TURNSTILE_HOSTNAMES?: string;
   FEEDBACK_REPO?: string;
   FEEDBACK_DRY_RUN?: string;
+  // Reverse geocoding for new map pins. Unset = public Nominatim; "off" = disabled;
+  // otherwise a Nominatim-compatible /reverse URL (switchable without a code change).
+  REVERSE_GEOCODE_URL?: string;
 };

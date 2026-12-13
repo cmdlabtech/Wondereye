@@ -2,6 +2,7 @@ import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type HtmlTagDescriptor, type Plugin } from "vite";
+import { EARTH_HD_MEDIA, EARTH_SD_MEDIA } from "./src/lib/earth-texture";
 
 function preloadGlobeEngine(): Plugin {
   return {
@@ -13,10 +14,20 @@ function preloadGlobeEngine(): Plugin {
       for (const [file, chunk] of Object.entries(ctx.bundle)) {
         // Preload the hashed globe texture in the same CORS mode three.js's
         // TextureLoader uses ("anonymous"), so preload and texture share one fetch.
-        if (chunk.type === "asset" && /earth-blue-marble-[\w-]+\.webp$/.test(file)) {
+        // Each tier carries a media query matching the engine's choice, so only
+        // one of the two is ever downloaded (phones never fetch the 8K file).
+        const earth = chunk.type === "asset" ? /earth-blue-marble-(8k|4k)-[\w-]+\.webp$/.exec(file) : null;
+        if (earth) {
           tags.push({
             tag: "link",
-            attrs: { rel: "preload", as: "image", type: "image/webp", href: `/${file}`, crossorigin: "anonymous" },
+            attrs: {
+              rel: "preload",
+              as: "image",
+              type: "image/webp",
+              href: "/" + file,
+              crossorigin: "anonymous",
+              media: earth[1] === "8k" ? EARTH_HD_MEDIA : EARTH_SD_MEDIA,
+            },
             injectTo: "head",
           });
           continue;

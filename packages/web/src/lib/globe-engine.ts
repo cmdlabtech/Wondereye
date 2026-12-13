@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { Landmark } from "./landmarks";
-import { EARTH_URL, FLY_PLACE_DIST, type MarkerPick } from "./globe-types";
+import { EARTH_URL_4K, EARTH_URL_8K, FLY_PLACE_DIST, type MarkerPick } from "./globe-types";
+import { EARTH_HD_MEDIA, pickEarthTier } from "./earth-texture";
 import { createAtmosphereMesh, createEarthMaterial, SCENE_BG, studioLightDir } from "./globe-look";
 
 export type { MarkerKind, MarkerPick } from "./globe-types";
@@ -48,10 +49,36 @@ function applyEarthTex(tex: THREE.Texture) {
   tex.wrapT = THREE.ClampToEdgeWrapping;
 }
 
+/** MAX_TEXTURE_SIZE from a throwaway context (the globe's renderer does not exist yet). */
+function probeMaxTextureSize(): number {
+  try {
+    const canvas = document.createElement("canvas");
+    const gl = (canvas.getContext("webgl2") ?? canvas.getContext("webgl")) as WebGLRenderingContext | null;
+    if (!gl) return 0;
+    const size = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return size;
+  } catch {
+    return 0;
+  }
+}
+
+/** 8K only for wide fine-pointer screens whose GPU takes 8192px textures; 4K everywhere else. */
+function earthUrl(): string {
+  const hdMedia = window.matchMedia(EARTH_HD_MEDIA).matches;
+  const tier = pickEarthTier({
+    hdMedia,
+    // Probe only when it matters, so phones never spin up an extra WebGL context.
+    maxTextureSize: hdMedia ? probeMaxTextureSize() : 0,
+    deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+  });
+  return tier === "8k" ? EARTH_URL_8K : EARTH_URL_4K;
+}
+
 function preloadEarthTexture() {
   if (typeof window === "undefined" || earthTex) return;
   new THREE.TextureLoader().load(
-    EARTH_URL,
+    earthUrl(),
     (tex) => {
       applyEarthTex(tex);
       earthTex = tex;
