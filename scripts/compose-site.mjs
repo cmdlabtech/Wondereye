@@ -46,7 +46,17 @@ async function refreshSnapshot(target) {
     if (valid.length < Math.max(1, Math.floor(committed.length * 0.8))) {
       throw new Error(`only ${valid.length} valid pins vs ${committed.length} committed`);
     }
-    const slim = valid.map(({ name, type, lat, lng, snippet }) => ({ name, type, lat, lng, snippet: snippet ?? "" }));
+    const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+    const slim = valid.map(({ name, type, lat, lng, snippet, city, region, country }) => ({
+      name,
+      type,
+      lat,
+      lng,
+      snippet: snippet ?? "",
+      city: text(city),
+      region: text(region),
+      country: text(country),
+    }));
     writeFileSync(target, JSON.stringify({ landmarks: slim }));
     console.log(`Snapshot refreshed from /api/map: ${slim.length} pins (was ${committed.length} in git).`);
   } catch (err) {

@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// No test in this file may reach the real reverse geocoder.
+beforeEach(() => vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline'))));
+afterEach(() => vi.unstubAllGlobals());
 import app from '../src/index';
 
 class FakeKV {
@@ -36,7 +40,7 @@ describe('GET /api/map caching', () => {
 
   it('sets the same cache header when serving the KV map-cache', async () => {
     const kv = new FakeKV();
-    kv.store.set('map-cache:v2', JSON.stringify({ landmarks: [] }));
+    kv.store.set('map-cache:v3', JSON.stringify({ landmarks: [] }));
     const res = await get(kv);
     expect(res.headers.get('cache-control')).toBe('public, s-maxage=300, max-age=60');
   });

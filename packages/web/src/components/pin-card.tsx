@@ -1,5 +1,5 @@
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
-import { formatType } from "@/lib/landmarks";
+import { X } from "lucide-react";
+import { formatLocation, formatType } from "@/lib/landmarks";
 import type { MarkerPick } from "@/lib/globe-types";
 import { PinIcon } from "@/components/wordmark";
 
@@ -9,21 +9,9 @@ function formatCoord(lat: number, lng: number) {
   return `${Math.abs(lat).toFixed(2)}°${ns}  ·  ${Math.abs(lng).toFixed(2)}°${ew}`;
 }
 
-export function PinCard({
-  pick,
-  onClose,
-  onPrev,
-  onNext,
-  indexLabel,
-}: {
-  pick: MarkerPick;
-  onClose: () => void;
-  onPrev?: () => void;
-  onNext?: () => void;
-  indexLabel?: string;
-}) {
+export function PinCard({ pick, onClose }: { pick: MarkerPick; onClose: () => void }) {
   const kicker = pick.kind === "geocode" ? "Place" : formatType(pick.landmark?.type ?? "landmark");
-  const hop = pick.kind === "pin" && (onPrev || onNext);
+  const location = pick.kind === "pin" ? formatLocation(pick.landmark) : "";
 
   return (
     <article className="pin-card px-5 pt-4 pb-4">
@@ -52,30 +40,14 @@ export function PinCard({
       {pick.landmark?.by && /^Explorer #\d{4}$/.test(pick.landmark.by) ? (
         <p className="mt-2 shrink-0 text-xs tracking-wide text-ink/40">First discovered by {pick.landmark.by}</p>
       ) : null}
-      <div className="mt-3 flex shrink-0 items-center justify-between gap-2">
-        <p className="text-xs tracking-wide text-ink/40 tabular-nums">{formatCoord(pick.lat, pick.lng)}</p>
-        {hop ? (
-          <div className="flex items-center gap-1">
-            {indexLabel ? <span className="mr-1 text-xs text-ink/35 tabular-nums">{indexLabel}</span> : null}
-            <button
-              type="button"
-              aria-label="Previous place"
-              onClick={onPrev}
-              disabled={!onPrev}
-              className="flex size-9 items-center justify-center rounded-full text-ink/50 transition-colors hover:bg-surface-2 hover:text-ink disabled:opacity-30"
-            >
-              <ChevronLeft className="size-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="Next place"
-              onClick={onNext}
-              disabled={!onNext}
-              className="flex size-9 items-center justify-center rounded-full text-ink/50 transition-colors hover:bg-surface-2 hover:text-ink disabled:opacity-30"
-            >
-              <ChevronRight className="size-4" />
-            </button>
-          </div>
+      <div className="mt-3 flex shrink-0 items-center justify-between gap-3">
+        <p className="shrink-0 text-xs tracking-wide whitespace-nowrap text-muted tabular-nums">
+          {formatCoord(pick.lat, pick.lng)}
+        </p>
+        {location ? (
+          <p title={location} className="min-w-0 flex-1 truncate text-right text-xs tracking-wide text-muted">
+            {location}
+          </p>
         ) : null}
       </div>
     </article>

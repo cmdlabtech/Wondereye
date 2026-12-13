@@ -202,7 +202,7 @@ export function LandingPage() {
           </p>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-6">
             <p>
-              Earth: NASA Blue Marble · Place data{" "}
+              Earth imagery: NASA Earth Observatory · Place data{" "}
               <a
                 href={OSM_COPYRIGHT_URL}
                 target="_blank"

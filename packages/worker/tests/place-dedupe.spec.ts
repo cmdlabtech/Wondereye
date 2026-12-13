@@ -175,7 +175,7 @@ describe('GET /api/map translated pins', () => {
 
   it('serves a map-cache hit as stored, without running dedupe again', async () => {
     const kv = new FakeKV();
-    kv.store.set('map-cache:v2', JSON.stringify({ landmarks: eiffelPair }));
+    kv.store.set('map-cache:v3', JSON.stringify({ landmarks: eiffelPair }));
     const data = (await (await mapGet(kv)).json()) as { landmarks: { name: string }[] };
     expect(data.landmarks.map((p) => p.name)).toEqual(['Tour Eiffel', 'Eiffel Tower']);
   });
@@ -193,7 +193,7 @@ describe('GET /api/map translated pins', () => {
     for (const [i, p] of eiffelPair.entries()) kv.meta.set(`mapplace:eiffel-${i}:48.858:2.295`, p);
     const data = (await (await mapGet(kv)).json()) as { landmarks: { name: string }[] };
     expect(data.landmarks).toHaveLength(1);
-    const stored = JSON.parse(kv.store.get('map-cache:v2') ?? 'null') as { landmarks: { name: string }[] };
+    const stored = JSON.parse(kv.store.get('map-cache:v3') ?? 'null') as { landmarks: { name: string }[] };
     expect(stored.landmarks.map((p) => p.name)).toEqual(['Eiffel Tower']);
     expect(await (await mapGet(kv)).json()).toEqual(stored);
   });

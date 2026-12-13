@@ -6,10 +6,31 @@ export type Landmark = {
   snippet: string;
   /** Anonymous first discoverer, e.g. "Explorer #1234". Absent on older pins. */
   by?: string;
+  /** Reverse-geocoded display location. Absent on pins not yet geocoded. */
+  city?: string;
+  /** State or province: a short code in the US, Canada and Australia ("NY"), otherwise the full name. */
+  region?: string;
+  /** English country name, e.g. "United States". */
+  country?: string;
 };
 
 export function formatType(type: string): string {
   return type.replace(/_/g, " ");
+}
+
+/** "City, Region, Country" from whichever parts exist; blanks and repeats (any case) are dropped. */
+export function formatLocation(m: Pick<Landmark, "city" | "region" | "country"> | undefined): string {
+  if (!m) return "";
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const raw of [m.city, m.region, m.country]) {
+    const part = typeof raw === "string" ? raw.trim() : "";
+    const key = part.toLowerCase();
+    if (!part || seen.has(key)) continue;
+    seen.add(key);
+    parts.push(part);
+  }
+  return parts.join(", ");
 }
 
 export function landmarkId(m: Landmark): string {

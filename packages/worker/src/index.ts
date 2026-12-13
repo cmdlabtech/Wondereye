@@ -1,8 +1,10 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { findNearbyPOIs } from './places';
-import { cleanSnippet, generateDetail, generateSnippets, GROK_MATCH_MODEL } from './grok';
+import { generateDetail, generateSnippets, GROK_MATCH_MODEL } from './grok';
 import { dedupePlaces } from './place-dedupe';
+import { makeReverseGeocoder } from './location';
+import { mapPlaceKey, parseExplorer, putMapPlace, recordNewPlaces, toPublicPlace, type MapPlace } from './map-place';
 import { Bindings, LandmarkDetailInput, LandmarkResponse } from './types';
 import { sttRequest, sttText } from './stt';
 import { handleFeedback } from './feedback';
@@ -16,7 +18,7 @@ const PLACE_TTL = 7776000; // 90 days — short-term accumulator
 const MAP_CACHE_TTL = 3600; // 1 hour — aggregated /api/map response; expires naturally (writes no longer bust it)
 // Every value under this key was deduped before it was written, so a hit is served as stored.
 // Bump the suffix if the stored shape or dedupe rules change; older entries then expire unread.
-const MAP_CACHE_KEY = 'map-cache:v2';
+const MAP_CACHE_KEY = 'map-cache:v3';
 function optionalCoord(value: unknown, min: number, max: number): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) return undefined;
   return value;
@@ -31,65 +33,6 @@ function optionalText(value: unknown, max: number): string | undefined {
 
 function placeKey(name: string): string {
   return `place:${slugify(name)}`;
-}
-
-// Permanent map record — no TTL, survives 90-day cache resets.
-// Keyed by slug + rounded coordinates so same-named places worldwide
-// (City Hall, Trinity Church, …) get distinct records instead of
-// overwriting each other.
-function mapPlaceKey(name: string, lat: number, lng: number): string {
-  return `mapplace:${slugify(name)}:${lat.toFixed(3)}:${lng.toFixed(3)}`;
-}
-
-interface MapPlace {
-  name: string;
-  type: string;
-  lat: number;
-  lng: number;
-  snippet: string;
-  /** Anonymous first-discoverer label, e.g. "Explorer #1234" (new records only). */
-  by?: string;
-  /** ISO date of first discovery (new records only). */
-  at?: string;
-}
-
-/** Strict format for the anonymous explorer label sent by the glasses app. */
-const EXPLORER_LABEL_RE = /^Explorer #\d{4}$/;
-
-function parseExplorer(value: unknown): string | undefined {
-  return typeof value === 'string' && EXPLORER_LABEL_RE.test(value) ? value : undefined;
-}
-
-// Write a permanent map record. The full record is duplicated into KV list
-// metadata (1024-byte cap) so /api/map can aggregate from list() pages alone,
-// with no per-key get() — keeping it under the Workers subrequest limit as
-// the dataset grows.
-function putMapPlace(kv: KVNamespace, lm: MapPlace): Promise<void> {
-  if (!Number.isFinite(lm.lat) || !Number.isFinite(lm.lng)) return Promise.resolve();
-  const entry: MapPlace = { name: lm.name, type: lm.type, lat: lm.lat, lng: lm.lng, snippet: cleanSnippet(lm.snippet || '') };
-  const by = parseExplorer(lm.by);
-  if (by) entry.by = by;
-  if (typeof lm.at === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(lm.at)) entry.at = lm.at;
-  const metadata: MapPlace = { ...entry };
-  while (new TextEncoder().encode(JSON.stringify(metadata)).length > 1000 && metadata.snippet.length > 0) {
-    metadata.snippet = metadata.snippet.slice(0, Math.max(0, metadata.snippet.length - 50)).trim();
-  }
-  return kv.put(mapPlaceKey(lm.name, lm.lat, lm.lng), JSON.stringify(entry), { metadata });
-}
-
-// First-discovery write: only creates a mapplace: record when none exists,
-// stamping the anonymous explorer label and date. Existing records (and any
-// attribution on them) are never overwritten.
-async function putNewMapPlace(kv: KVNamespace, lm: MapPlace, by: string | undefined): Promise<void> {
-  if (!Number.isFinite(lm.lat) || !Number.isFinite(lm.lng)) return;
-  const existing = await kv.get(mapPlaceKey(lm.name, lm.lat, lm.lng));
-  if (existing !== null) return;
-  const place: MapPlace = { name: lm.name, type: lm.type, lat: lm.lat, lng: lm.lng, snippet: lm.snippet };
-  if (by) {
-    place.by = by;
-    place.at = new Date().toISOString().slice(0, 10);
-  }
-  await putMapPlace(kv, place);
 }
 
 const RATE_LIMIT_WINDOW = 60_000; // 1 minute
@@ -186,6 +129,9 @@ app.post('/api/landmarks', async (c) => {
 
   const key = areaCacheKey(safeLat, safeLng, radius, lang);
 
+  // Reverse geocoding for first-discovery pins only; runs inside waitUntil and never fails the request.
+  const geocode = writesMap ? makeReverseGeocoder(c.env.REVERSE_GEOCODE_URL) : undefined;
+
   const cached = await c.env.LANDMARKS_CACHE.get(key, 'json');
   if (cached) {
     const response = dedupeLandmarkResponse(cached as LandmarkResponse);
@@ -200,17 +146,14 @@ app.post('/api/landmarks', async (c) => {
             const missing = response.landmarks.filter((_, i) => existing[i] === null);
             if (missing.length === 0) return;
             const pois = await findNearbyPOIs(safeLat, safeLng, radius);
+            const fresh = missing.flatMap(lm => {
+              const poi = pois.find(p => p.name.toLowerCase() === lm.name.toLowerCase());
+              return poi ? [{ name: lm.name, type: lm.type, lat: poi.lat, lng: poi.lng, snippet: lm.snippet, city: poi.city }] : [];
+            });
             await Promise.all(
-              missing.flatMap(lm => {
-                const poi = pois.find(p => p.name.toLowerCase() === lm.name.toLowerCase());
-                if (!poi) return [];
-                const place = { name: lm.name, type: lm.type, lat: poi.lat, lng: poi.lng, snippet: lm.snippet };
-                return [
-                  c.env.LANDMARKS_CACHE.put(placeKey(lm.name), JSON.stringify(place), { expirationTtl: PLACE_TTL }),
-                  putNewMapPlace(c.env.LANDMARKS_CACHE, place, explorer),
-                ];
-              })
+              fresh.map(place => c.env.LANDMARKS_CACHE.put(placeKey(place.name), JSON.stringify(place), { expirationTtl: PLACE_TTL }))
             );
+            await recordNewPlaces(c.env.LANDMARKS_CACHE, fresh, explorer, geocode);
           })().catch(() => {})
         );
       } else {
@@ -220,9 +163,7 @@ app.post('/api/landmarks', async (c) => {
             const first = response.landmarks[0];
             const exists = await c.env.LANDMARKS_CACHE.get(mapPlaceKey(first.name, first.lat, first.lng));
             if (exists) return;
-            await Promise.all(
-              response.landmarks.map(lm => putNewMapPlace(c.env.LANDMARKS_CACHE, lm, explorer))
-            );
+            await recordNewPlaces(c.env.LANDMARKS_CACHE, response.landmarks, explorer, geocode);
           })().catch(() => {})
         );
       }
@@ -252,13 +193,12 @@ app.post('/api/landmarks', async (c) => {
     c.executionCtx.waitUntil(
       Promise.all([
         c.env.LANDMARKS_CACHE.put(key, JSON.stringify(response), { expirationTtl: CACHE_TTL }),
-        ...(writesMap ? landmarks : []).flatMap(lm => {
+        ...(writesMap ? landmarks : []).map(lm => {
           const place = { name: lm.name, type: lm.type, lat: lm.lat, lng: lm.lng, snippet: lm.snippet };
-          return [
-            c.env.LANDMARKS_CACHE.put(placeKey(lm.name), JSON.stringify(place), { expirationTtl: PLACE_TTL }),
-            putNewMapPlace(c.env.LANDMARKS_CACHE, place, explorer), // no TTL — permanent; first discovery only
-          ];
+          return c.env.LANDMARKS_CACHE.put(placeKey(lm.name), JSON.stringify(place), { expirationTtl: PLACE_TTL });
         }),
+        // Permanent mapplace: records (first discovery only), geocoded one at a time.
+        ...(writesMap ? [recordNewPlaces(c.env.LANDMARKS_CACHE, landmarks, explorer, geocode)] : []),
       ])
     );
     return c.json(response);
@@ -461,13 +401,11 @@ app.get('/api/map', async (c) => {
   const seen = new Set<string>();
   const landmarks: MapPlace[] = [];
   const addLandmark = (e: any): boolean => {
-    if (!e || typeof e.name !== 'string' || !e.name || !Number.isFinite(e.lat) || !Number.isFinite(e.lng)) return false;
-    const dedupeKey = mapPlaceKey(e.name, e.lat, e.lng);
+    const place = toPublicPlace(e);
+    if (!place) return false;
+    const dedupeKey = mapPlaceKey(place.name, place.lat, place.lng);
     if (seen.has(dedupeKey)) return false;
     seen.add(dedupeKey);
-    const place: MapPlace = { name: e.name, type: e.type, lat: e.lat, lng: e.lng, snippet: cleanSnippet(e.snippet || '') };
-    const by = parseExplorer(e.by);
-    if (by) place.by = by;
     landmarks.push(place);
     return true;
   };

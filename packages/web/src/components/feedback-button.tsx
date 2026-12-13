@@ -14,35 +14,13 @@ const GENERIC_ERROR = "Feedback couldn't be sent. Please try again later.";
 
 // /map?feedback=1 opens the form directly. The glasses app links here
 // (with &from=app) when its in-app verification can't load.
-function feedbackParams(): { open: boolean; fromApp: boolean } {
+export function feedbackParams(): { open: boolean; fromApp: boolean } {
   if (typeof window === "undefined") return { open: false, fromApp: false };
   const q = new URLSearchParams(window.location.search);
   return { open: q.get("feedback") === "1", fromApp: q.get("from") === "app" };
 }
 
-export function FeedbackButton({ className }: { className?: string }) {
-  const [initial] = useState(feedbackParams);
-  const [open, setOpen] = useState(initial.open);
-
-  return (
-    <div className={cn("pointer-events-auto", className)}>
-      {open ? (
-        <FeedbackForm fromApp={initial.fromApp} onClose={() => setOpen(false)} />
-      ) : (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="chrome flex h-9 items-center gap-2 rounded-full px-3.5 text-xs text-muted transition-colors duration-150 ease-out hover:text-fg active:scale-[0.96]"
-        >
-          <MessageSquare className="size-3.5" />
-          Feedback
-        </button>
-      )}
-    </div>
-  );
-}
-
-function FeedbackForm({ fromApp, onClose }: { fromApp: boolean; onClose: () => void }) {
+export function FeedbackForm({ fromApp, onClose }: { fromApp: boolean; onClose: () => void }) {
   const [category, setCategory] = useState<FeedbackCategory>("bug");
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
